@@ -1,0 +1,54 @@
+{
+  "name": "@seobeast/seo-audit",
+  "version": "0.1.0",
+  "description": "Programmatic SEO audit library — 140+ rules across 20 categories. TypeScript-first, ESM, no browser required.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "seo",
+    "audit",
+    "seo-audit",
+    "technical-seo",
+    "aeo",
+    "core-web-vitals",
+    "typescript"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seobeast-co/seobeast-audit"
+  },
+  "homepage": "https://github.com/seobeast-co/seobeast-audit#readme",
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
