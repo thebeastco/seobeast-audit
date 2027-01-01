@@ -52,6 +52,8 @@ export interface SpecialLinkInfo {
 
 export interface FigureInfo {
   hasFigcaption: boolean;
+  /** Named by aria-label or aria-labelledby. */
+  hasAccessibleName?: boolean;
   imageCount: number;
   captionText?: string;
 }
@@ -59,7 +61,10 @@ export interface FigureInfo {
 export interface InlineSvgInfo {
   sizeBytes: number;
   hasViewBox: boolean;
+  /** Has a <title>, aria-label or aria-labelledby. */
   hasTitle: boolean;
+  /** Hidden from screen readers, or inside a link or button that already has a name. */
+  isDecorative?: boolean;
   snippet: string;
 }
 

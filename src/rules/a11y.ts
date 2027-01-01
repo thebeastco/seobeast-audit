@@ -48,7 +48,8 @@ registerRule(defineRule({
       const ariaLabel = $(el).attr('aria-label');
       const ariaLabelledby = $(el).attr('aria-labelledby');
       const hasLabel = id ? $(`label[for="${id}"]`).length > 0 : false;
-      return !hasLabel && !ariaLabel && !ariaLabelledby;
+      const wrapped = $(el).closest('label').length > 0;
+      return !hasLabel && !wrapped && !ariaLabel && !ariaLabelledby && !$(el).attr('title');
     }).length;
     if (unlabeled > 0) return warn('a11y-form-labels', `${unlabeled}/${inputs.length} input${unlabeled > 1 ? 's' : ''} without label, aria-label, or aria-labelledby`);
     return pass('a11y-form-labels', `All ${inputs.length} inputs have labels`);
@@ -98,7 +99,8 @@ registerRule(defineRule({
       const text = $(el).text().trim();
       const ariaLabel = $(el).attr('aria-label');
       const ariaLabelledby = $(el).attr('aria-labelledby');
-      return !text && !ariaLabel && !ariaLabelledby;
+      const hasImageLabel = $(el).find('img[alt]:not([alt=""]), svg title, [aria-label]').length > 0;
+      return !text && !ariaLabel && !ariaLabelledby && !hasImageLabel && !$(el).attr('title');
     }).length;
     if (unlabeled > 0) return warn('a11y-button-labels', `${unlabeled}/${buttons.length} button${unlabeled > 1 ? 's' : ''} without accessible label`);
     return pass('a11y-button-labels', `All ${buttons.length} buttons have labels`);

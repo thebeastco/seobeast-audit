@@ -5,7 +5,7 @@ Full-site SEO audit with 140+ rules across 20 categories. Ships as both a **Clau
 ## Claude Code Skill
 
 ```bash
-claude install https://github.com/seobeast-co/seobeast-audit
+claude install https://github.com/thebeastco/seobeast-audit
 ```
 
 Then in any Claude Code session:
@@ -33,7 +33,7 @@ Spawns 6 specialist subagents in parallel (technical, content, performance, secu
   AEO              [██░░░░░░░░]  24/100   6 issues
 
 ── Critical ─────────────────────────────────────────
-  ✗  GPTBot blocked in robots.txt  (AEO)
+  ✗  ChatGPT search blocked in robots.txt  (AEO)
   ✗  No JSON-LD structured data  (Structured Data)
 
 ── High Priority ────────────────────────────────────
@@ -124,7 +124,7 @@ const result = await auditor.audit('https://example.com');
 | Links | 6% | Internal links, anchor text, nofollow usage |
 | Security | 6% | HTTPS, HSTS, CSP, X-Frame-Options, mixed content |
 | Structured Data | 6% | JSON-LD, Organization, Article, BreadcrumbList, Product |
-| **AEO Readiness** | **5%** | **GPTBot/ClaudeBot/PerplexityBot access, llms.txt, passage citability** |
+| **AEO Readiness** | **5%** | **ChatGPT, Claude and Perplexity search access, llms.txt, passage citability** |
 | Images | 5% | Alt text, dimensions, lazy load, modern formats, srcset |
 | E-E-A-T | 5% | Author, dates, about/contact pages, external citations |
 | Social | 3% | OG tags, Twitter Card |

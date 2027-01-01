@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { countWords, visibleText } from '../page.js';
 
 registerRule(defineRule({
   id: 'js-render-blocking',
@@ -27,7 +28,7 @@ registerRule(defineRule({
   category: 'js',
   weight: 10,
   run: ({ html, $ }) => {
-    const bodyText = $('body').text().trim().split(/\s+/).length;
+    const bodyText = countWords(visibleText($));
     const hasAppRoot = html.includes('id="app"') || html.includes('id="root"') || html.includes('id="__next"');
     const hasHydration = html.includes('__NEXT_DATA__') || html.includes('window.__nuxt__') || html.includes('window.__INITIAL_STATE__');
     if (hasAppRoot && bodyText < 100) {

@@ -27,6 +27,7 @@ registerRule(defineRule({
   weight: 8,
   run: ({ images }) => {
     const withAlt = images.filter((img) => img.hasAlt && img.alt.trim().length > 0);
+    if (images.length === 0) return pass('images-alt-meaningful', 'No images found');
     if (withAlt.length === 0) return warn('images-alt-meaningful', 'No non-empty alt text to evaluate');
     const filenameAlts = withAlt.filter((img) => FILENAME_ALT_PATTERN.test(img.alt.trim())).length;
     if (filenameAlts > 0) return warn('images-alt-meaningful', `${filenameAlts} image${filenameAlts > 1 ? 's' : ''} appear to use filename as alt text — write descriptive alt text`);
@@ -104,26 +105,26 @@ registerRule(defineRule({
   category: 'images',
   weight: 2,
   run: ({ figures }) => {
-    if (figures.length === 0) return pass('images-figure-caption', 'No figure elements found');
-    const withCaption = figures.filter((f) => f.hasFigcaption).length;
-    if (withCaption < figures.length) {
-      return warn('images-figure-caption', `${figures.length - withCaption}/${figures.length} figures missing figcaption`);
-    }
-    return pass('images-figure-caption', 'All figures have captions');
+    const withImages = figures.filter((f) => f.imageCount > 0);
+    if (withImages.length === 0) return pass('images-figure-caption', 'No image figures found');
+    const missing = withImages.filter((f) => !f.hasFigcaption && !f.hasAccessibleName).length;
+    if (missing > 0) return warn('images-figure-caption', `${missing}/${withImages.length} figures missing figcaption`);
+    return pass('images-figure-caption', 'All image figures have captions');
   },
 }));
 
 registerRule(defineRule({
   id: 'images-inline-svg-title',
   name: 'Inline SVGs Have Title',
-  description: 'Inline SVGs should have a <title> for accessibility and context',
+  description: 'Inline SVGs need a <title>, or aria-hidden="true" when they are decorative',
   category: 'images',
   weight: 2,
   run: ({ inlineSvgs }) => {
-    if (inlineSvgs.length === 0) return pass('images-inline-svg-title', 'No inline SVGs found');
-    const withTitle = inlineSvgs.filter((s) => s.hasTitle).length;
-    if (withTitle < inlineSvgs.length) {
-      return warn('images-inline-svg-title', `${inlineSvgs.length - withTitle}/${inlineSvgs.length} inline SVGs missing <title> element`);
+    const meaningful = inlineSvgs.filter((s) => !s.isDecorative);
+    if (meaningful.length === 0) return pass('images-inline-svg-title', 'No inline SVGs need a title');
+    const missing = meaningful.filter((s) => !s.hasTitle).length;
+    if (missing > 0) {
+      return warn('images-inline-svg-title', `${missing}/${meaningful.length} inline SVGs have no <title> — add one, or aria-hidden="true" if decorative`);
     }
     return pass('images-inline-svg-title', 'All inline SVGs have titles');
   },

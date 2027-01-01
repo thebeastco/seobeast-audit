@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { isHomepage } from '../page.js';
 
 registerRule(defineRule({
   id: 'url-length',
@@ -43,7 +44,7 @@ registerRule(defineRule({
   run: ({ url }) => {
     try {
       const pathname = new URL(url).pathname;
-      if (pathname === '/' || pathname === '') return pass('url-descriptive', 'Homepage — no slug required');
+      if (isHomepage(url)) return pass('url-descriptive', 'Homepage — no slug required');
       const hasId = /\/\d{5,}(?:\/|$)/.test(pathname);
       const hasGuid = /\/[0-9a-f]{8}-[0-9a-f]{4}/i.test(pathname);
       if (hasId || hasGuid) return warn('url-descriptive', 'URL uses numeric ID or GUID instead of descriptive slug');

@@ -20,7 +20,7 @@ Report security issues clearly but do not inflate their SEO score impact.
 **Protocol**
 - Is the page served over HTTPS?
 - Does HTTP redirect to HTTPS (check redirect chain)?
-- Any HTTP resources loaded on an HTTPS page (mixed content)?
+- Any HTTP resources loaded on an HTTPS page (mixed content)? Ordinary links to http:// pages do not count
 
 **Response Headers** (check each)
 
@@ -28,7 +28,7 @@ Report security issues clearly but do not inflate their SEO score impact.
 |---|---|
 | `Strict-Transport-Security` | Present? max-age ≥ 31536000 (1 year)? includeSubDomains? |
 | `Content-Security-Policy` | Present? Does it use both `unsafe-inline` AND `unsafe-eval`? |
-| `X-Frame-Options` | DENY or SAMEORIGIN? |
+| `X-Frame-Options` | DENY or SAMEORIGIN? CSP `frame-ancestors` also counts |
 | `X-Content-Type-Options` | Value must be exactly `nosniff` |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` or stricter |
 | `Permissions-Policy` | Present? |

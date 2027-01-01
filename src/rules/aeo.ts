@@ -1,80 +1,48 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { isAllowedByRobots } from '../robots.js';
+import { countWords, visibleText } from '../page.js';
 
-type CrawlerEntry = { userAgents: string[]; disallowAll: boolean };
-
-function parseRobotsTxt(content: string): Map<string, { disallowAll: boolean }> {
-  const result: Map<string, { disallowAll: boolean }> = new Map();
-  let currentAgents: string[] = [];
-  let disallowsRoot = false;
-
-  for (const raw of content.split('\n')) {
-    const line = raw.trim();
-    if (line.startsWith('#') || !line) {
-      if (currentAgents.length > 0) {
-        for (const a of currentAgents) result.set(a.toLowerCase(), { disallowAll: disallowsRoot });
-        currentAgents = [];
-        disallowsRoot = false;
-      }
-      continue;
-    }
-    const [key, ...rest] = line.split(':');
-    const value = rest.join(':').trim();
-    if (key.trim().toLowerCase() === 'user-agent') {
-      if (currentAgents.length > 0 && disallowsRoot) {
-        for (const a of currentAgents) result.set(a.toLowerCase(), { disallowAll: true });
-        currentAgents = [];
-        disallowsRoot = false;
-      }
-      currentAgents.push(value);
-    } else if (key.trim().toLowerCase() === 'disallow' && (value === '/' || value === '/*')) {
-      disallowsRoot = true;
-    }
-  }
-  if (currentAgents.length > 0) {
-    for (const a of currentAgents) result.set(a.toLowerCase(), { disallowAll: disallowsRoot });
-  }
-  return result;
-}
-
-function crawlerStatus(robotsMap: Map<string, { disallowAll: boolean }>, crawlerName: string): 'allowed' | 'blocked' | 'unknown' {
-  const entry = robotsMap.get(crawlerName.toLowerCase());
-  const wildcard = robotsMap.get('*');
-  if (entry?.disallowAll) return 'blocked';
-  if (wildcard?.disallowAll && !entry) return 'blocked';
-  return 'allowed';
+function pathOf(url: string): string {
+  try { const u = new URL(url); return u.pathname + u.search; } catch { return '/'; }
 }
 
 registerRule(defineRule({
   id: 'aeo-gptbot-allowed',
-  name: 'GPTBot Access',
-  description: 'GPTBot must not be blocked in robots.txt for ChatGPT visibility',
+  name: 'ChatGPT Search Access',
+  description: 'OAI-SearchBot must not be blocked in robots.txt for ChatGPT search visibility',
   category: 'aeo',
   weight: 8,
-  run: ({ robotsTxtContent }) => {
-    if (!robotsTxtContent) return warn('aeo-gptbot-allowed', 'robots.txt inaccessible — cannot verify GPTBot access');
-    const map = parseRobotsTxt(robotsTxtContent);
-    const status = crawlerStatus(map, 'gptbot');
-    if (status === 'blocked') return fail('aeo-gptbot-allowed', 'GPTBot blocked in robots.txt — page invisible to ChatGPT search');
-    return pass('aeo-gptbot-allowed', 'GPTBot allowed to crawl');
+  run: ({ robotsTxtContent, url }) => {
+    if (!robotsTxtContent) return warn('aeo-gptbot-allowed', 'robots.txt inaccessible — cannot verify ChatGPT access');
+    const path = pathOf(url);
+    if (!isAllowedByRobots(robotsTxtContent, 'OAI-SearchBot', path)) {
+      return fail('aeo-gptbot-allowed', 'OAI-SearchBot blocked in robots.txt — page will not be surfaced in ChatGPT search');
+    }
+    if (!isAllowedByRobots(robotsTxtContent, 'GPTBot', path)) {
+      return pass('aeo-gptbot-allowed', 'ChatGPT search allowed (GPTBot is blocked, which only opts out of AI training)');
+    }
+    return pass('aeo-gptbot-allowed', 'ChatGPT search and GPTBot allowed to crawl');
   },
 }));
 
 registerRule(defineRule({
   id: 'aeo-claudebot-allowed',
-  name: 'ClaudeBot Access',
-  description: 'ClaudeBot should be allowed for Claude AI visibility',
+  name: 'Claude Access',
+  description: 'Claude-SearchBot and Claude-User should be allowed for visibility in Claude',
   category: 'aeo',
   weight: 6,
-  run: ({ robotsTxtContent }) => {
-    if (!robotsTxtContent) return warn('aeo-claudebot-allowed', 'robots.txt inaccessible — cannot verify ClaudeBot access');
-    const map = parseRobotsTxt(robotsTxtContent);
-    const claudeBlocked = crawlerStatus(map, 'claudebot') === 'blocked';
-    const anthropicBlocked = crawlerStatus(map, 'anthropic-ai') === 'blocked';
-    if (claudeBlocked || anthropicBlocked) {
-      return warn('aeo-claudebot-allowed', 'ClaudeBot/anthropic-ai blocked — invisible to Claude AI queries (training block is acceptable, search block is not)');
+  run: ({ robotsTxtContent, url }) => {
+    if (!robotsTxtContent) return warn('aeo-claudebot-allowed', 'robots.txt inaccessible — cannot verify Claude access');
+    const path = pathOf(url);
+    const blocked = ['Claude-SearchBot', 'Claude-User'].filter((bot) => !isAllowedByRobots(robotsTxtContent, bot, path));
+    if (blocked.length > 0) {
+      return warn('aeo-claudebot-allowed', `${blocked.join(' and ')} blocked in robots.txt — reduces visibility in Claude's answers`);
     }
-    return pass('aeo-claudebot-allowed', 'ClaudeBot allowed');
+    if (!isAllowedByRobots(robotsTxtContent, 'ClaudeBot', path)) {
+      return pass('aeo-claudebot-allowed', 'Claude search allowed (ClaudeBot is blocked, which only opts out of AI training)');
+    }
+    return pass('aeo-claudebot-allowed', 'Claude search and ClaudeBot allowed');
   },
 }));
 
@@ -84,10 +52,9 @@ registerRule(defineRule({
   description: 'PerplexityBot should be allowed for Perplexity AI visibility',
   category: 'aeo',
   weight: 5,
-  run: ({ robotsTxtContent }) => {
+  run: ({ robotsTxtContent, url }) => {
     if (!robotsTxtContent) return warn('aeo-perplexitybot-allowed', 'robots.txt inaccessible');
-    const map = parseRobotsTxt(robotsTxtContent);
-    if (crawlerStatus(map, 'perplexitybot') === 'blocked') {
+    if (!isAllowedByRobots(robotsTxtContent, 'PerplexityBot', pathOf(url))) {
       return fail('aeo-perplexitybot-allowed', 'PerplexityBot blocked — invisible to Perplexity AI citations');
     }
     return pass('aeo-perplexitybot-allowed', 'PerplexityBot allowed');
@@ -169,7 +136,7 @@ registerRule(defineRule({
   category: 'aeo',
   weight: 10,
   run: ({ $ }) => {
-    const bodyText = $('body').text().toLowerCase();
+    const bodyText = visibleText($).toLowerCase();
     const definitionPatterns = [' is a ', ' is an ', ' refers to ', ' means ', ' defined as ', ' is the process of '];
     const matches = definitionPatterns.filter((p) => bodyText.includes(p)).length;
     if (matches === 0) return warn('aeo-structured-definitions', 'No definition patterns detected — AI models prefer content with clear definitions');
@@ -184,8 +151,7 @@ registerRule(defineRule({
   category: 'aeo',
   weight: 10,
   run: ({ html, $ }) => {
-    const bodyText = $('body').text().trim();
-    const wordCount = bodyText.split(/\s+/).filter(Boolean).length;
+    const wordCount = countWords(visibleText($));
     if (wordCount < 50) {
       return fail('aeo-ssr-rendering', `Only ${wordCount} words visible in static HTML — page may require JS rendering, invisible to AI crawlers`);
     }
@@ -204,7 +170,7 @@ registerRule(defineRule({
   category: 'aeo',
   weight: 14,
   run: ({ $ }) => {
-    const bodyText = $('body').text();
+    const bodyText = visibleText($);
     const hasStats = /\d+%|\d+ percent|\d+ million|\d+ billion/i.test(bodyText);
     const hasCitations = $('a[href*="study"], a[href*="research"], a[href*="report"], cite, blockquote').length > 0;
     if (hasStats && !hasCitations) {

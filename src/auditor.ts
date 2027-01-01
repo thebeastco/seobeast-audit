@@ -8,9 +8,15 @@ import { CATEGORIES, CATEGORY_MAP } from './rules/categories.js';
 import { getRulesByCategory } from './rules/registry.js';
 import { buildCategoryResult, buildAuditResult } from './scoring.js';
 import './rules/loader.js';
+import { isAllowedByRobots } from './robots.js';
+import { sameSite } from './page.js';
 
 const DEFAULT_TIMEOUT = 15_000;
-const USER_AGENT = 'Mozilla/5.0 (compatible; seobeast-audit/0.1; +https://seobeast.co/audit)';
+const MAX_REDIRECTS = 10;
+const AI_CRAWLERS = ['gptbot', 'oai-searchbot', 'claudebot', 'claude-searchbot', 'claude-user', 'anthropic-ai', 'perplexitybot'];
+
+type SiteFiles = Pick<AuditContext, 'robotsTxtContent' | 'aiCrawlerRules' | 'sitemapContent' | 'sitemapUrls' | 'llmsTxtContent'>;
+const USER_AGENT = 'Mozilla/5.0 (compatible; seobeast-audit/0.3; +https://seobeast.co/audit)';
 
 export class Auditor {
   private readonly options: Required<Pick<AuditorOptions, 'timeout' | 'measureCwv'>> & AuditorOptions;
@@ -25,36 +31,39 @@ export class Auditor {
 
   async audit(url: string): Promise<AuditResult> {
     const startTime = Date.now();
-    const { html, headers, statusCode, redirectChain } = await this.fetchPage(url);
+    const { finalUrl, html, headers, statusCode, redirectChain } = await this.fetchPage(url);
     const $ = cheerio.load(html);
-    const context = this.buildContext(url, html, $, headers, statusCode, redirectChain);
-    await this.enrichContext(context, url);
+    const context = this.buildContext(finalUrl, html, $, headers, statusCode, redirectChain);
+    Object.assign(context, await this.fetchSiteFiles(finalUrl));
     const categoryIds = this.getSelectedCategories();
     const categoryResults = await this.runAllCategories(context, categoryIds);
     return buildAuditResult(url, categoryResults, CATEGORIES, new Date().toISOString(), 1, Date.now() - startTime);
   }
 
-  async auditWithCrawl(url: string, maxPages = 10, concurrency = 3): Promise<AuditResult> {
+  async auditWithCrawl(
+    url: string,
+    limits: number | { maxPages?: number; concurrency?: number } = {},
+    concurrencyArg = 3,
+  ): Promise<AuditResult> {
+    const { maxPages = 10, concurrency = concurrencyArg } = typeof limits === 'number' ? { maxPages: limits } : limits;
     const startTime = Date.now();
-    const origin = new URL(url).origin;
-    const visited = new Set<string>();
-    const queue = [url];
     const pageResults: AuditResult[] = [];
-    const robotsTxt = await this.tryFetchText(`${origin}/robots.txt`);
-    const sitemapUrl = robotsTxt ? this.extractSitemapUrl(robotsTxt) : null;
-    const sitemapContent = sitemapUrl ? await this.tryFetchText(sitemapUrl) : null;
+    // Start from where the address really leads, so links to the same site count as internal.
+    const start = await this.fetchPage(url).then((p) => p.finalUrl, () => url);
+    const origin = new URL(start).origin;
+    const visited = new Set<string>();
+    const queue = [start];
+    const siteFiles = await this.fetchSiteFiles(start);
 
     while (queue.length > 0 && visited.size < maxPages) {
-      const batch = queue.splice(0, concurrency).filter((u) => !visited.has(u));
+      const batch = [...new Set(queue.splice(0, Math.min(concurrency, maxPages - visited.size)))].filter((u) => !visited.has(u));
       if (batch.length === 0) continue;
       batch.forEach((u) => visited.add(u));
       const results = await Promise.allSettled(batch.map(async (pageUrl) => {
-        const { html, headers, statusCode, redirectChain } = await this.fetchPage(pageUrl);
+        const { finalUrl, html, headers, statusCode, redirectChain } = await this.fetchPage(pageUrl);
         const $ = cheerio.load(html);
-        const context = this.buildContext(pageUrl, html, $, headers, statusCode, redirectChain);
-        context.robotsTxtContent = robotsTxt ?? undefined;
-        context.sitemapContent = sitemapContent ?? undefined;
-        context.aiCrawlerRules = this.parseAiCrawlerRules(robotsTxt);
+        const context = this.buildContext(finalUrl, html, $, headers, statusCode, redirectChain);
+        Object.assign(context, siteFiles);
         this.discoverLinks(context, queue, origin, visited);
         const categoryIds = this.getSelectedCategories();
         const categoryResults = await this.runAllCategories(context, categoryIds);
@@ -71,24 +80,38 @@ export class Auditor {
     return this.aggregateCrawlResults(url, pageResults, startTime);
   }
 
+  /** Follows redirects one at a time, so the rules see each hop and the final address. */
   private async fetchPage(url: string): Promise<{
-    html: string; headers: Record<string, string>; statusCode: number; redirectChain: RedirectChainEntry[];
+    finalUrl: string; html: string; headers: Record<string, string>; statusCode: number; redirectChain: RedirectChainEntry[];
   }> {
     const fetchFn = this.options.fetchFn ?? fetch;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.options.timeout);
     const redirectChain: RedirectChainEntry[] = [];
+    let current = url;
 
     try {
-      const response = await fetchFn(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': USER_AGENT, 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8', 'Accept-Language': 'en' },
-        redirect: 'follow',
-      });
-      const html = await response.text();
-      const headers: Record<string, string> = {};
-      response.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
-      return { html, headers, statusCode: response.status, redirectChain };
+      for (;;) {
+        const response = await fetchFn(current, {
+          signal: controller.signal,
+          headers: { 'User-Agent': USER_AGENT, 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8', 'Accept-Language': 'en' },
+          redirect: 'manual',
+        });
+        const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+        if (location) {
+          redirectChain.push({ url: current, statusCode: response.status });
+          await response.body?.cancel();
+          const next = new URL(location, current);
+          if (!/^https?:$/.test(next.protocol)) throw new Error(`Redirects to an unsupported address: ${next.protocol}`);
+          if (redirectChain.length > MAX_REDIRECTS) throw new Error('Too many redirects');
+          current = next.href;
+          continue;
+        }
+        const html = await response.text();
+        const headers: Record<string, string> = {};
+        response.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
+        return { finalUrl: current, html, headers, statusCode: response.status, redirectChain };
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -117,7 +140,7 @@ export class Auditor {
       }
       let absolute = href;
       try { absolute = new URL(href, url).href; } catch { invalidLinks.push({ href, text, reason: 'malformed' }); return; }
-      links.push({ href: absolute, text, isInternal: new URL(absolute).origin === parsedUrl.origin, isNoFollow: rel.includes('nofollow') });
+      links.push({ href: absolute, text, isInternal: sameSite(absolute, parsedUrl.href), isNoFollow: rel.includes('nofollow') });
     });
 
     const images: ImageInfo[] = [];
@@ -131,16 +154,25 @@ export class Auditor {
       });
     });
 
+    const isNamed = (el: Parameters<typeof $>[0]) => !!($(el).attr('aria-label') || $(el).attr('aria-labelledby'));
+
     const figures: FigureInfo[] = [];
     $('figure').each((_, el) => {
       const cap = $(el).find('figcaption');
-      figures.push({ hasFigcaption: cap.length > 0, imageCount: $(el).find('img').length, captionText: cap.text().trim() || undefined });
+      figures.push({ hasFigcaption: cap.length > 0, imageCount: $(el).find('img').length, captionText: cap.text().trim() || undefined, hasAccessibleName: isNamed(el) });
     });
 
     const inlineSvgs: InlineSvgInfo[] = [];
     $('svg').each((_, el) => {
       const markup = $.html(el);
-      inlineSvgs.push({ sizeBytes: markup.length, hasViewBox: !!$(el).attr('viewBox'), hasTitle: $(el).find('title').length > 0, snippet: markup.slice(0, 100) });
+      const control = $(el).closest('a, button');
+      const hasNamedControl = control.length > 0 && (isNamed(control) || !!control.attr('title') || control.text().trim().length > 0);
+      inlineSvgs.push({
+        sizeBytes: markup.length, hasViewBox: !!$(el).attr('viewBox'),
+        hasTitle: $(el).find('title').length > 0 || isNamed(el),
+        isDecorative: hasNamedControl || $(el).closest('[aria-hidden="true"], [role="presentation"], [role="none"], [hidden]').length > 0,
+        snippet: markup.slice(0, 100),
+      });
     });
 
     const pictureElements: PictureElementInfo[] = [];
@@ -161,50 +193,42 @@ export class Auditor {
     };
   }
 
-  private async enrichContext(context: AuditContext, url: string): Promise<void> {
-    try {
-      const origin = new URL(url).origin;
-      context.robotsTxtContent = await this.tryFetchText(`${origin}/robots.txt`) ?? undefined;
-      context.aiCrawlerRules = this.parseAiCrawlerRules(context.robotsTxtContent);
-      const sitemapUrl = context.robotsTxtContent ? this.extractSitemapUrl(context.robotsTxtContent) : `${origin}/sitemap.xml`;
-      if (sitemapUrl) {
-        context.sitemapContent = await this.tryFetchText(sitemapUrl) ?? undefined;
-        if (context.sitemapContent) {
-          context.sitemapUrls = this.extractSitemapUrls(context.sitemapContent);
-        }
-      }
-      context.llmsTxtContent = await this.tryFetchText(`${origin}/llms.txt`) ?? undefined;
-    } catch { /* enrichment is best-effort */ }
+  /** robots.txt, sitemap and llms.txt. Best effort: anything missing stays undefined. */
+  private async fetchSiteFiles(url: string): Promise<SiteFiles> {
+    const { origin } = new URL(url);
+    const [robotsTxt, llmsTxt] = await Promise.all([
+      this.tryFetchText(`${origin}/robots.txt`),
+      this.tryFetchText(`${origin}/llms.txt`),
+    ]);
+    const declared = this.extractSitemapUrl(robotsTxt ?? '', origin);
+    const sitemap = (declared && await this.tryFetchText(declared)) || await this.tryFetchText(`${origin}/sitemap.xml`);
+    return {
+      robotsTxtContent: robotsTxt ?? undefined,
+      aiCrawlerRules: this.parseAiCrawlerRules(robotsTxt),
+      sitemapContent: sitemap ?? undefined,
+      sitemapUrls: sitemap ? this.extractSitemapUrls(sitemap) : undefined,
+      llmsTxtContent: llmsTxt ?? undefined,
+    };
   }
 
-  private parseAiCrawlerRules(robotsTxt: string | null | undefined): Record<string, 'allowed' | 'blocked' | 'unknown'> {
-    const crawlers = ['gptbot', 'claudebot', 'anthropic-ai', 'perplexitybot', 'oai-searchbot'];
-    const result: Record<string, 'allowed' | 'blocked' | 'unknown'> = {};
-    if (!robotsTxt) { crawlers.forEach((c) => (result[c] = 'unknown')); return result; }
-    const lines = robotsTxt.split('\n').map((l) => l.trim());
-    let currentAgents: string[] = [];
-    let disallowsRoot = false;
-    for (const line of lines) {
-      if (!line || line.startsWith('#')) { currentAgents = []; disallowsRoot = false; continue; }
-      const [key, ...rest] = line.split(':');
-      const value = rest.join(':').trim();
-      if (key.toLowerCase() === 'user-agent') currentAgents.push(value.toLowerCase());
-      else if (key.toLowerCase() === 'disallow' && (value === '/' || value === '/*')) disallowsRoot = true;
-    }
-    crawlers.forEach((c) => (result[c] = 'allowed'));
-    return result;
+  private parseAiCrawlerRules(robotsTxt: string | null): Record<string, 'allowed' | 'blocked' | 'unknown'> {
+    return Object.fromEntries(AI_CRAWLERS.map((bot) => [
+      bot,
+      !robotsTxt ? 'unknown' : isAllowedByRobots(robotsTxt, bot) ? 'allowed' : 'blocked',
+    ]));
   }
 
-  private extractSitemapUrl(robotsTxt: string): string | null {
-    const match = robotsTxt.match(/^sitemap:\s*(.+)$/im);
-    return match?.[1]?.trim() ?? null;
+  private extractSitemapUrl(robotsTxt: string, origin: string): string | null {
+    const match = robotsTxt.match(/^\s*sitemap:\s*(\S+)/im);
+    try { return match ? new URL(match[1], origin).href : null; } catch { return null; }
   }
 
   private extractSitemapUrls(sitemapXml: string): string[] {
-    const matches = sitemapXml.match(/<loc>(.*?)<\/loc>/gi) ?? [];
-    return matches.map((m) => m.replace(/<\/?loc>/g, '').trim()).slice(0, 500);
+    const matches = sitemapXml.match(/<loc>[\s\S]*?<\/loc>/gi) ?? [];
+    return matches.map((m) => m.replace(/<\/?loc>|<!\[CDATA\[|\]\]>/gi, '').trim()).slice(0, 500);
   }
 
+  /** The text of a file, or null when it is missing. */
   private async tryFetchText(url: string): Promise<string | null> {
     try {
       const fetchFn = this.options.fetchFn ?? fetch;
@@ -213,18 +237,21 @@ export class Auditor {
       try {
         const res = await fetchFn(url, { signal: controller.signal, headers: { 'User-Agent': USER_AGENT } });
         if (!res.ok) return null;
-        return await res.text();
+        const text = await res.text();
+        // Many sites answer any address with a web page, so a page here means the file is missing.
+        return /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body)\b/i.test(text) ? null : text;
       } finally { clearTimeout(timer); }
     } catch { return null; }
   }
 
   private discoverLinks(context: AuditContext, queue: string[], origin: string, visited: Set<string>): void {
     for (const link of context.links) {
-      if (link.isInternal && !visited.has(link.href)) {
+      if (link.isInternal) {
         try {
           const u = new URL(link.href);
-          if (u.origin === origin && !u.pathname.match(/\.(pdf|jpg|jpeg|png|gif|svg|css|js|xml|txt|zip)$/i)) {
-            queue.push(link.href);
+          u.hash = '';
+          if (!visited.has(u.href) && !queue.includes(u.href) && u.origin === origin && !u.pathname.match(/\.(pdf|jpg|jpeg|png|gif|svg|css|js|xml|txt|zip)$/i)) {
+            queue.push(u.href);
           }
         } catch { /* skip */ }
       }

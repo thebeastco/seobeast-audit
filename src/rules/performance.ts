@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { sameSite } from '../page.js';
 
 registerRule(defineRule({
   id: 'perf-render-blocking-scripts',
@@ -49,11 +50,18 @@ registerRule(defineRule({
   description: 'preconnect and dns-prefetch speed up third-party requests',
   category: 'performance',
   weight: 5,
-  run: ({ $ }) => {
-    const preconnect = $('link[rel="preconnect"]').length;
-    const dnsPrefetch = $('link[rel="dns-prefetch"]').length;
-    if (preconnect + dnsPrefetch === 0) return warn('perf-resource-hints', 'No preconnect or dns-prefetch hints — third-party resources may delay rendering');
-    return pass('perf-resource-hints', `${preconnect} preconnect + ${dnsPrefetch} dns-prefetch hints`);
+  run: ({ $, url }) => {
+    const hints = $('link[rel~="preconnect"], link[rel~="dns-prefetch"]').length;
+    if (hints > 0) return pass('perf-resource-hints', `${hints} preconnect/dns-prefetch hint${hints > 1 ? 's' : ''}`);
+    const thirdParty = new Set<string>();
+    $('link[rel~="stylesheet"][href], script[src], img[src], iframe[src]').each((_, el) => {
+      try {
+        const u = new URL($(el).attr('href') ?? $(el).attr('src') ?? '', url);
+        if (/^https?:$/.test(u.protocol) && !sameSite(u.href, url)) thirdParty.add(u.host);
+      } catch { /* not a URL */ }
+    });
+    if (thirdParty.size === 0) return pass('perf-resource-hints', 'No third-party resources, so no hints needed');
+    return warn('perf-resource-hints', `No preconnect or dns-prefetch hints for ${[...thirdParty].slice(0, 3).join(', ')} — third-party resources may delay rendering`);
   },
 }));
 
@@ -126,8 +134,9 @@ registerRule(defineRule({
   run: ({ headers }) => {
     const cc = headers['cache-control'];
     if (!cc) return warn('perf-cache-headers', 'Cache-Control header missing — browser caching undefined');
-    if (cc.includes('no-store') || cc.includes('no-cache')) {
-      return warn('perf-cache-headers', `Cache-Control: ${cc} — page not cached by browsers`);
+    // no-cache still stores the page and checks for a newer one, which suits HTML.
+    if (cc.includes('no-store')) {
+      return warn('perf-cache-headers', `Cache-Control: ${cc} — page is never stored by browsers`);
     }
     return pass('perf-cache-headers', `Cache-Control: ${cc}`);
   },
@@ -140,12 +149,20 @@ registerRule(defineRule({
   category: 'performance',
   weight: 8,
   run: ({ $ }) => {
-    const preloadLinks = $('link[rel="preload"][as="image"]').length;
+    const preloadLinks = $('link[rel~="preload"][as="image"]').length;
     const priorityImages = $('img[fetchpriority="high"]').length;
-    if (preloadLinks + priorityImages === 0) {
-      return warn('perf-lcp-preload', 'No LCP image preload found — add fetchpriority="high" or <link rel="preload"> to hero image');
+    if (preloadLinks + priorityImages > 0) {
+      return pass('perf-lcp-preload', `LCP resource hint found (${preloadLinks} preload, ${priorityImages} fetchpriority=high)`);
     }
-    return pass('perf-lcp-preload', `LCP resource hint found (${preloadLinks} preload, ${priorityImages} fetchpriority=high)`);
+    // Icons, logos and lazy images are not the largest thing on the first screen.
+    const candidates = $('img').filter((_, el) => {
+      const src = ($(el).attr('src') ?? '').toLowerCase();
+      const width = parseInt($(el).attr('width') ?? '', 10);
+      if ($(el).attr('loading') === 'lazy' || width < 200) return false;
+      return !src.startsWith('data:') && !/\.svg(?:$|[?#])/.test(src);
+    }).length;
+    if (candidates === 0) return pass('perf-lcp-preload', 'No large image on the page, so nothing to preload');
+    return warn('perf-lcp-preload', 'No LCP image preload found — add fetchpriority="high" or <link rel="preload"> to hero image');
   },
 }));
 
