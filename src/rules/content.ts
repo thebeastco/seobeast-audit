@@ -128,3 +128,38 @@ registerRule(defineRule({
     return pass('content-keyword-in-description', 'Description keywords align with H1');
   },
 }));
+
+registerRule(defineRule({
+  id: 'content-blog-presence',
+  name: 'Content Hub / Blog Presence',
+  description: 'Sites with a blog or content hub signal content investment to search engines and AI models',
+  category: 'content',
+  weight: 10,
+  run: ({ links }) => {
+    const hrefPattern = /\/(blog|article|guide|resource|news|post|learn|insight|tutorial|knowledge[-_]?base|content|academy|library|case[-_]?stud)/i;
+    const textPattern = /^(blog|articles?|guides?|resources?|news|insights?|tutorials?|case studies|learn|academy|library)$/i;
+    const found = links.find((l) => hrefPattern.test(l.href) || textPattern.test(l.text.trim()));
+    if (found) return pass('content-blog-presence', 'Content hub or blog linked from page');
+    return fail('content-blog-presence', 'No blog or content hub detected — content marketing is a primary driver of organic traffic and AI citations');
+  },
+}));
+
+registerRule(defineRule({
+  id: 'content-featured-articles',
+  name: 'Articles Featured on Page',
+  description: 'Featuring specific articles on your homepage signals content investment and improves internal linking',
+  category: 'content',
+  weight: 15,
+  run: ({ links }) => {
+    // Match links to specific content pages (2+ path segments with a slug, not just section roots)
+    const articlePattern = /\/(blog|article|guide|resource|post|insight|tutorial|learn|news)\/[a-z0-9].{3,}/i;
+    const articleLinks = links.filter((l) => l.isInternal && articlePattern.test(l.href));
+    if (articleLinks.length === 0) {
+      return fail('content-featured-articles', 'No individual articles or guides linked — feature content on this page to signal depth to search engines');
+    }
+    if (articleLinks.length < 3) {
+      return warn('content-featured-articles', `${articleLinks.length} article link${articleLinks.length > 1 ? 's' : ''} found — feature at least 3 to show content depth`);
+    }
+    return pass('content-featured-articles', `${articleLinks.length} articles/guides featured`);
+  },
+}));

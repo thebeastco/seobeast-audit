@@ -1,6 +1,6 @@
 {
   "name": "@seobeast/seo-audit",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Programmatic SEO audit library — 140+ rules across 20 categories. TypeScript-first, ESM, no browser required.",
   "type": "module",
   "main": "./dist/index.js",

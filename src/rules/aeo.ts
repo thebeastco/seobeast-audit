@@ -50,7 +50,7 @@ registerRule(defineRule({
   name: 'GPTBot Access',
   description: 'GPTBot must not be blocked in robots.txt for ChatGPT visibility',
   category: 'aeo',
-  weight: 12,
+  weight: 8,
   run: ({ robotsTxtContent }) => {
     if (!robotsTxtContent) return warn('aeo-gptbot-allowed', 'robots.txt inaccessible — cannot verify GPTBot access');
     const map = parseRobotsTxt(robotsTxtContent);
@@ -65,7 +65,7 @@ registerRule(defineRule({
   name: 'ClaudeBot Access',
   description: 'ClaudeBot should be allowed for Claude AI visibility',
   category: 'aeo',
-  weight: 10,
+  weight: 6,
   run: ({ robotsTxtContent }) => {
     if (!robotsTxtContent) return warn('aeo-claudebot-allowed', 'robots.txt inaccessible — cannot verify ClaudeBot access');
     const map = parseRobotsTxt(robotsTxtContent);
@@ -83,7 +83,7 @@ registerRule(defineRule({
   name: 'PerplexityBot Access',
   description: 'PerplexityBot should be allowed for Perplexity AI visibility',
   category: 'aeo',
-  weight: 8,
+  weight: 5,
   run: ({ robotsTxtContent }) => {
     if (!robotsTxtContent) return warn('aeo-perplexitybot-allowed', 'robots.txt inaccessible');
     const map = parseRobotsTxt(robotsTxtContent);
@@ -99,9 +99,9 @@ registerRule(defineRule({
   name: 'llms.txt Present',
   description: '/llms.txt file guides LLMs on how to use site content',
   category: 'aeo',
-  weight: 10,
+  weight: 15,
   run: ({ llmsTxtContent }) => {
-    if (!llmsTxtContent) return warn('aeo-llms-txt-present', '/llms.txt not found — add it to improve AI model context about your site');
+    if (!llmsTxtContent) return fail('aeo-llms-txt-present', '/llms.txt not found — AI models cannot discover your content structure without it');
     return pass('aeo-llms-txt-present', '/llms.txt present');
   },
 }));
@@ -111,7 +111,7 @@ registerRule(defineRule({
   name: 'llms.txt Structure Valid',
   description: 'llms.txt should have a title and at least one section',
   category: 'aeo',
-  weight: 6,
+  weight: 8,
   run: ({ llmsTxtContent }) => {
     if (!llmsTxtContent) return warn('aeo-llms-txt-valid', 'No llms.txt to validate');
     const hasTitle = llmsTxtContent.trim().startsWith('#');
@@ -127,7 +127,7 @@ registerRule(defineRule({
   name: 'Citation-Optimal Passage Length',
   description: 'Paragraphs should be 80–200 words for AI citation extraction',
   category: 'aeo',
-  weight: 8,
+  weight: 12,
   run: ({ $ }) => {
     const paragraphs = $('p').map((_, el) => $(el).text().trim().split(/\s+/).length).get() as number[];
     const substantive = paragraphs.filter((n) => n > 20);
@@ -146,7 +146,7 @@ registerRule(defineRule({
   name: 'Direct Answer Structure',
   description: 'H2/H3 sections should begin with a direct answer in the first sentence',
   category: 'aeo',
-  weight: 7,
+  weight: 12,
   run: ({ $ }) => {
     const headings = $('h2, h3');
     if (headings.length === 0) return warn('aeo-direct-answers', 'No H2/H3 headings found — structure needed for AI citation');
@@ -167,7 +167,7 @@ registerRule(defineRule({
   name: 'Definition-Style Answers',
   description: 'Content should include definition-style answers for extractability',
   category: 'aeo',
-  weight: 5,
+  weight: 10,
   run: ({ $ }) => {
     const bodyText = $('body').text().toLowerCase();
     const definitionPatterns = [' is a ', ' is an ', ' refers to ', ' means ', ' defined as ', ' is the process of '];
@@ -182,7 +182,7 @@ registerRule(defineRule({
   name: 'Server-Side Rendering',
   description: 'HTML should contain meaningful content without JavaScript execution',
   category: 'aeo',
-  weight: 8,
+  weight: 10,
   run: ({ html, $ }) => {
     const bodyText = $('body').text().trim();
     const wordCount = bodyText.split(/\s+/).filter(Boolean).length;
@@ -202,13 +202,13 @@ registerRule(defineRule({
   name: 'Factual Citation Signals',
   description: 'Statistics and claims should have source citations',
   category: 'aeo',
-  weight: 6,
+  weight: 14,
   run: ({ $ }) => {
     const bodyText = $('body').text();
     const hasStats = /\d+%|\d+ percent|\d+ million|\d+ billion/i.test(bodyText);
     const hasCitations = $('a[href*="study"], a[href*="research"], a[href*="report"], cite, blockquote').length > 0;
     if (hasStats && !hasCitations) {
-      return warn('aeo-factual-citations', 'Statistics found but no source citations detected — AI models weight cited claims higher');
+      return fail('aeo-factual-citations', 'Statistics found but no source citations detected — AI models weight cited claims higher');
     }
     if (hasCitations) return pass('aeo-factual-citations', 'Source citations present');
     return pass('aeo-factual-citations', 'No unattributed statistics detected');
