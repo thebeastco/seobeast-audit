@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { pageTitles } from '../page.js';
 
 registerRule(defineRule({
   id: 'htmlval-doctype',
@@ -52,7 +53,7 @@ registerRule(defineRule({
   category: 'htmlval',
   weight: 6,
   run: ({ $ }) => {
-    const count = $('title').length;
+    const count = pageTitles($).length;
     if (count > 1) return fail('htmlval-duplicate-title', `${count} <title> tags found — only one is valid`);
     return pass('htmlval-duplicate-title', 'Single title tag');
   },

@@ -10,7 +10,7 @@ registerRule(defineRule({
   run: ({ $ }) => {
     const lang = $('html').attr('lang');
     if (!lang) return fail('i18n-lang-attribute', 'No lang attribute on <html> — required for language detection');
-    const valid = /^[a-z]{2,3}(-[A-Z]{2,3})?$/.test(lang);
+    const valid = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(lang);
     if (!valid) return warn('i18n-lang-attribute', `lang="${lang}" may not be a valid BCP 47 tag`);
     return pass('i18n-lang-attribute', `lang="${lang}"`);
   },

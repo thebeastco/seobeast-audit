@@ -53,6 +53,9 @@ registerRule(defineRule({
   category: 'security',
   weight: 8,
   run: ({ headers }) => {
+    if (/\bframe-ancestors\b/i.test(headers['content-security-policy'] ?? '')) {
+      return pass('security-x-frame-options', 'Framing controlled by CSP frame-ancestors');
+    }
     const xfo = headers['x-frame-options'];
     if (!xfo) return warn('security-x-frame-options', 'X-Frame-Options header missing — clickjacking protection absent');
     const val = xfo.toUpperCase();
@@ -84,7 +87,7 @@ registerRule(defineRule({
   run: ({ headers }) => {
     const rp = headers['referrer-policy'];
     if (!rp) return warn('security-referrer-policy', 'Referrer-Policy header missing — consider strict-origin-when-cross-origin');
-    const safe = ['no-referrer', 'strict-origin', 'strict-origin-when-cross-origin', 'no-referrer-when-downgrade'];
+    const safe = ['no-referrer', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin', 'no-referrer-when-downgrade'];
     if (!safe.includes(rp.toLowerCase())) return warn('security-referrer-policy', `Referrer-Policy "${rp}" may leak URL data`);
     return pass('security-referrer-policy', `Referrer-Policy: ${rp}`);
   },
@@ -109,10 +112,14 @@ registerRule(defineRule({
   description: 'HTTPS pages should not load resources over HTTP',
   category: 'security',
   weight: 9,
-  run: ({ url, html }) => {
+  run: ({ url, $ }) => {
     if (!url.startsWith('https://')) return warn('security-mixed-content', 'Page is not HTTPS — mixed content check skipped');
-    const httpResources = (html.match(/(?:src|href|action)=["']http:\/\//gi) ?? []).length;
-    if (httpResources > 0) return fail('security-mixed-content', `${httpResources} HTTP resource reference${httpResources > 1 ? 's' : ''} found on HTTPS page`, { count: httpResources });
+    // Plain links to http:// pages are not mixed content: nothing is loaded from them.
+    const count = $('[src^="http://" i], link[href^="http://" i], form[action^="http://" i], object[data^="http://" i]').filter((_, el) => {
+      if (el.tagName !== 'link') return true;
+      return /\b(?:stylesheet|icon|preload|modulepreload|prefetch|manifest)\b/i.test($(el).attr('rel') ?? '');
+    }).length;
+    if (count > 0) return fail('security-mixed-content', `${count} HTTP resource${count > 1 ? 's' : ''} loaded on HTTPS page`, { count });
     return pass('security-mixed-content', 'No mixed content detected');
   },
 }));

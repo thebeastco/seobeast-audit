@@ -30,7 +30,7 @@ registerRule(defineRule({
       $('[id*="cookie"], [class*="cookie"], [id*="consent"], [class*="consent"]').length > 0
     );
     if (hasCookieBanner) return pass('legal-cookie-notice', 'Cookie consent mechanism detected');
-    const usesAnalytics = html.includes('google-analytics') || html.includes('gtag') || html.includes('_ga') || html.includes('fbq(');
+    const usesAnalytics = html.includes('google-analytics') || html.includes('gtag') || /\b_ga\b/.test(html) || html.includes('fbq(');
     if (usesAnalytics) return warn('legal-cookie-notice', 'Analytics detected but no cookie consent banner found — GDPR compliance risk');
     return pass('legal-cookie-notice', 'No tracking detected requiring consent banner');
   },

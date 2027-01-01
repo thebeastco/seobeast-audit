@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { pageTitles, robotsDirectives } from '../page.js';
 
 const TITLE_MIN = 40;
 const TITLE_MAX = 65;
@@ -13,7 +14,7 @@ registerRule(defineRule({
   category: 'core',
   weight: 10,
   run: ({ $ }) => {
-    const el = $('title').first();
+    const el = pageTitles($).first();
     if (!el.length) return fail('core-title-present', 'No <title> tag found');
     if (!el.text().trim()) return fail('core-title-present', 'Title tag is empty');
     return pass('core-title-present', 'Title tag present', { title: el.text().trim() });
@@ -27,7 +28,7 @@ registerRule(defineRule({
   category: 'core',
   weight: 8,
   run: ({ $ }) => {
-    const title = $('title').first().text().trim();
+    const title = pageTitles($).first().text().trim();
     if (!title) return fail('core-title-length', 'No title to measure');
     if (title.length < TITLE_MIN) return warn('core-title-length', `Title too short: ${title.length} chars (min ${TITLE_MIN})`, { length: title.length });
     if (title.length > TITLE_MAX) return warn('core-title-length', `Title too long: ${title.length} chars (max ${TITLE_MAX}) — may be truncated in SERPs`, { length: title.length });
@@ -42,7 +43,7 @@ registerRule(defineRule({
   category: 'core',
   weight: 5,
   run: ({ $ }) => {
-    const title = $('title').first().text().trim().toLowerCase();
+    const title = pageTitles($).first().text().trim().toLowerCase();
     const h1 = $('h1').first().text().trim().toLowerCase();
     if (!title || !h1) return warn('core-title-keyword-in-h1', 'Cannot check overlap — title or H1 missing');
     const titleWords = new Set(title.split(/\s+/).filter((w) => w.length > 3));
@@ -87,7 +88,7 @@ registerRule(defineRule({
   category: 'core',
   weight: 4,
   run: ({ $ }) => {
-    const title = $('title').first().text().trim().toLowerCase();
+    const title = pageTitles($).first().text().trim().toLowerCase();
     const desc = $('meta[name="description"]').attr('content')?.trim().toLowerCase();
     if (!title || !desc) return warn('core-description-unique', 'Cannot check — title or description missing');
     if (title === desc) return fail('core-description-unique', 'Description is identical to title');
@@ -214,14 +215,13 @@ registerRule(defineRule({
 registerRule(defineRule({
   id: 'core-robots-meta',
   name: 'No Accidental Noindex',
-  description: 'Meta robots should not block indexing unintentionally',
+  description: 'Robots meta tags and headers should not block indexing unintentionally',
   category: 'core',
   weight: 8,
-  run: ({ $ }) => {
-    const content = $('meta[name="robots"]').attr('content')?.toLowerCase() ?? '';
-    if (content.includes('noindex')) {
-      return fail('core-robots-meta', 'Page has meta robots noindex — not indexable by search engines', { content });
+  run: ({ $, headers }) => {
+    if (robotsDirectives({ $, headers }).has('noindex')) {
+      return fail('core-robots-meta', 'Page is set to noindex — not indexable by search engines');
     }
-    return pass('core-robots-meta', content ? `Meta robots: ${content}` : 'No restrictive meta robots found');
+    return pass('core-robots-meta', 'No restrictive robots directives found');
   },
 }));

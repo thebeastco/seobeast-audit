@@ -1,25 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
-
-function extractJsonLd(html: string): Record<string, unknown>[] {
-  const schemas: Record<string, unknown>[] = [];
-  const regex = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(html)) !== null) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      if (Array.isArray(parsed)) schemas.push(...parsed);
-      else schemas.push(parsed);
-    } catch { /* ignore malformed */ }
-  }
-  return schemas;
-}
-
-function getType(schema: Record<string, unknown>): string {
-  const type = schema['@type'];
-  if (Array.isArray(type)) return type[0] as string ?? '';
-  return (type as string) ?? '';
-}
+import { ARTICLE_TYPES, ORGANIZATION_TYPES, PRODUCT_TYPES, WEBPAGE_TYPES, extractJsonLd, findSchema, isHomepage, schemaTypes } from '../page.js';
 
 registerRule(defineRule({
   id: 'schema-jsonld-present',
@@ -27,11 +8,11 @@ registerRule(defineRule({
   description: 'Structured data in JSON-LD format helps search engines understand content',
   category: 'schema',
   weight: 20,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
     if (schemas.length === 0) return fail('schema-jsonld-present', 'No JSON-LD structured data found — add Organization and WebPage at minimum');
-    const types = schemas.map(getType).filter(Boolean);
-    return pass('schema-jsonld-present', `${schemas.length} JSON-LD schema${schemas.length > 1 ? 's' : ''}: ${types.join(', ')}`, { types });
+    const types = [...new Set(schemas.flatMap(schemaTypes))];
+    return pass('schema-jsonld-present', `JSON-LD found: ${types.join(', ')}`, { types });
   },
 }));
 
@@ -41,11 +22,11 @@ registerRule(defineRule({
   description: 'Organization or LocalBusiness schema establishes site identity',
   category: 'schema',
   weight: 8,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const org = schemas.find((s) => ['Organization', 'Corporation', 'LocalBusiness', 'Brand'].includes(getType(s)));
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const org = findSchema(schemas, ORGANIZATION_TYPES);
     if (!org) return warn('schema-organization', 'No Organization schema found — add it to establish brand identity in Knowledge Graph');
-    return pass('schema-organization', `${getType(org)} schema present`);
+    return pass('schema-organization', `${schemaTypes(org).join(' + ')} schema present`);
   },
 }));
 
@@ -55,14 +36,11 @@ registerRule(defineRule({
   description: 'WebPage or similar schema describes the current page to search engines',
   category: 'schema',
   weight: 6,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const webpage = schemas.find((s) => {
-      const t = getType(s);
-      return ['WebPage', 'HomePage', 'AboutPage', 'ContactPage', 'CollectionPage', 'ItemPage'].includes(t);
-    });
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const webpage = findSchema(schemas, WEBPAGE_TYPES);
     if (!webpage) return warn('schema-webpage', 'No WebPage schema found');
-    return pass('schema-webpage', `${getType(webpage)} schema present`);
+    return pass('schema-webpage', `${schemaTypes(webpage).join(' + ')} schema present`);
   },
 }));
 
@@ -72,11 +50,10 @@ registerRule(defineRule({
   description: 'Breadcrumb schema enables rich results and shows site structure',
   category: 'schema',
   weight: 5,
-  run: ({ html, url }) => {
-    const isHomepage = (() => { try { return new URL(url).pathname === '/'; } catch { return false; } })();
-    if (isHomepage) return pass('schema-breadcrumb', 'Breadcrumb not required on homepage');
-    const schemas = extractJsonLd(html);
-    const breadcrumb = schemas.find((s) => getType(s) === 'BreadcrumbList');
+  run: ({ $, url }) => {
+    if (isHomepage(url)) return pass('schema-breadcrumb', 'Breadcrumb not required on homepage');
+    const schemas = extractJsonLd($);
+    const breadcrumb = findSchema(schemas, new Set(['BreadcrumbList']));
     if (!breadcrumb) return warn('schema-breadcrumb', 'No BreadcrumbList schema on interior page — enables breadcrumb rich results');
     return pass('schema-breadcrumb', 'BreadcrumbList schema present');
   },
@@ -88,9 +65,9 @@ registerRule(defineRule({
   description: 'Article schemas should include an author field for E-E-A-T',
   category: 'schema',
   weight: 7,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const article = schemas.find((s) => ['Article', 'BlogPosting', 'NewsArticle', 'TechArticle'].includes(getType(s)));
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const article = findSchema(schemas, ARTICLE_TYPES);
     if (!article) return pass('schema-article-author', 'No Article schema — rule not applicable');
     if (!article['author']) return fail('schema-article-author', 'Article schema missing author field — required for E-E-A-T signals');
     return pass('schema-article-author', 'Article schema has author field');
@@ -103,9 +80,9 @@ registerRule(defineRule({
   description: 'Articles should declare publication date for freshness signals',
   category: 'schema',
   weight: 6,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const article = schemas.find((s) => ['Article', 'BlogPosting', 'NewsArticle', 'TechArticle'].includes(getType(s)));
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const article = findSchema(schemas, ARTICLE_TYPES);
     if (!article) return pass('schema-article-date', 'No Article schema — rule not applicable');
     if (!article['datePublished']) return warn('schema-article-date', 'Article missing datePublished — affects freshness scoring');
     return pass('schema-article-date', 'Article datePublished present');
@@ -118,10 +95,10 @@ registerRule(defineRule({
   description: 'FAQPage no longer generates rich results for commercial sites since Aug 2023',
   category: 'schema',
   weight: 3,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const faq = schemas.find((s) => getType(s) === 'FAQPage');
-    if (faq) return warn('schema-no-deprecated-faq', 'FAQPage schema found — Google removed FAQ rich results for commercial sites in Aug 2023; retain for LLM citation benefit only');
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const faq = findSchema(schemas, new Set(['FAQPage']));
+    if (faq) return pass('schema-no-deprecated-faq', 'FAQPage schema found — fine to keep, but Google shows no FAQ rich results for most commercial sites');
     return pass('schema-no-deprecated-faq', 'No FAQPage schema');
   },
 }));
@@ -132,11 +109,11 @@ registerRule(defineRule({
   description: 'Products with aggregateRating get star-rich SERP results',
   category: 'schema',
   weight: 5,
-  run: ({ html }) => {
-    const schemas = extractJsonLd(html);
-    const product = schemas.find((s) => getType(s) === 'Product');
+  run: ({ $ }) => {
+    const schemas = extractJsonLd($);
+    const product = findSchema(schemas, PRODUCT_TYPES);
     if (!product) return pass('schema-product-has-rating', 'No Product schema — rule not applicable');
-    if (!product['aggregateRating']) return warn('schema-product-has-rating', 'Product schema missing aggregateRating — add it for star-rich SERP results');
+    if (!product['aggregateRating']) return warn('schema-product-has-rating', 'Product schema has no aggregateRating — add it once you have real customer reviews, to be eligible for stars in search results');
     return pass('schema-product-has-rating', 'Product aggregateRating present');
   },
 }));

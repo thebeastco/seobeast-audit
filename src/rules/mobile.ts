@@ -1,5 +1,6 @@
 import { defineRule, pass, warn, fail } from './define-rule.js';
 import { registerRule } from './registry.js';
+import { countWords, visibleText } from '../page.js';
 
 registerRule(defineRule({
   id: 'mobile-viewport-meta',
@@ -55,7 +56,7 @@ registerRule(defineRule({
   weight: 4,
   run: ({ $ }) => {
     const totalLinks = $('a, button').length;
-    const textContent = $('body').text().trim().split(/\s+/).length;
+    const textContent = countWords(visibleText($));
     if (totalLinks > 0 && textContent > 0) {
       const density = totalLinks / (textContent / 100);
       if (density > 20) return warn('mobile-tap-targets', `High link/button density (${Math.round(density)} per 100 words) — tap targets may be too close on mobile`);
@@ -73,8 +74,8 @@ registerRule(defineRule({
   run: ({ $ }) => {
     const fixedImages = $('img').filter((_, el) => {
       const style = $(el).attr('style') ?? '';
-      const width = $(el).attr('width') ?? '';
-      return /width:\s*\d{4,}px/.test(style) || (parseInt(width) > 1200);
+      // A large width attribute is fine: it is the image's own size, and CSS scales it.
+      return /(?:^|[;\s])(?:min-)?width:\s*\d{4,}px/.test(style) && !/max-width/.test(style);
     }).length;
     if (fixedImages > 0) return warn('mobile-responsive-images', `${fixedImages} image${fixedImages > 1 ? 's' : ''} with very large fixed width — add max-width: 100%`);
     return pass('mobile-responsive-images', 'No oversized fixed-width images detected');

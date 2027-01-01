@@ -78,10 +78,11 @@ registerRule(defineRule({
   category: 'social',
   weight: 7,
   run: ({ $ }) => {
-    const card = $('meta[name="twitter:card"]').attr('content')?.trim();
+    const card = $('meta[name="twitter:card"], meta[property="twitter:card"]').attr('content')?.trim();
     if (!card) return warn('social-twitter-card', 'No Twitter Card meta tags — links on Twitter/X will show as plain text');
-    const title = $('meta[name="twitter:title"]').attr('content');
-    const image = $('meta[name="twitter:image"]').attr('content');
+    // X uses the Open Graph title and image when its own tags are absent.
+    const title = $('meta[name="twitter:title"], meta[property="twitter:title"], meta[property="og:title"]').attr('content');
+    const image = $('meta[name="twitter:image"], meta[property="twitter:image"], meta[property="og:image"]').attr('content');
     const missing = [!title && 'twitter:title', !image && 'twitter:image'].filter(Boolean);
     if (missing.length > 0) return warn('social-twitter-card', `twitter:card present but missing: ${missing.join(', ')}`);
     return pass('social-twitter-card', `Twitter Card: ${card}`);
